@@ -1,0 +1,20 @@
+# Static file server for StorageLayout. Loopback only: the Cloudflare Tunnel (host network) reaches it at http://localhost:8484.
+# Public hostname is added in Cloudflare Zero Trust > Networks > Tunnels > <tunnel> > Public hostnames.
+services:
+  storagelayout-web:
+    image: caddy:2-alpine
+    container_name: storagelayout-web
+    ports:
+      - "127.0.0.1:8484:80"
+    volumes:
+      - ../dist:/srv:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /data
+      - /config
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped

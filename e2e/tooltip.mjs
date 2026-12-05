@@ -1,0 +1,13 @@
+import { chromium } from "playwright";
+const b = await chromium.launch();
+const p = await (await b.newPage({ viewport: { width: 1400, height: 800 } }));
+await p.goto("http://localhost:4173/");
+await p.waitForSelector(".tile");
+const tile = p.locator(".tile").nth(5);
+const bb = await tile.boundingBox();
+const t0 = Date.now();
+await p.mouse.move(bb.x + 10, bb.y + 10);
+await p.waitForSelector(".tip");
+console.log("tooltip after ms:", Date.now() - t0, "|", JSON.stringify(await p.locator(".tip").textContent()));
+await p.mouse.down(); console.log("hidden on press:", (await p.locator(".tip").count()) === 0);
+await b.close();
