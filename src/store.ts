@@ -127,13 +127,14 @@ export const useStore = create<State>((set, get) => {
     },
     unplaceSelection: () => {
       const { selSlots, selItems, doc } = get();
-      const ids = new Set<string>();
+      const ids = new Set<string>(), copies = new Set<string>();
       for (const k of selSlots) {
         const { unitId, idx } = D.parseSlotKey(k);
-        for (const id of doc.units.find((u) => u.id === unitId)?.slots[idx] ?? []) ids.add(id);
+        const u = doc.units.find((x) => x.id === unitId);
+        for (const id of u?.slots[idx] ?? []) (u?.copy ? copies : ids).add(id);
       }
       for (const id of selItems) if (get().placed.has(id)) ids.add(id);
-      get().commit((d) => D.unplace(d, ids));
+      get().commit((d) => D.unplace(D.unplace(d, ids), copies, true));
       set({ selSlots: new Set() });
     },
     placeAtCursor: (ids) => {

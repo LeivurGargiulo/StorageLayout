@@ -35,6 +35,12 @@ const SINGLE_COLORED = new Set(["Concrete powder", "Carpet", "Dyes", "Stained gl
 export function tierOf(i: CatalogItem): Tier {
   if (IGNORED.has(i.id)) return 0;
   if (BULK.has(i.id)) return 1;
+  return tierBase(i);
+}
+
+/** Tier ignoring the BULK list (used when the bulk only holds stock copies and every item also lives in the aisles). */
+export function tierBase(i: CatalogItem): Tier {
+  if (IGNORED.has(i.id)) return 0;
   switch (i.cat) {
     case "Wood":
       if (i.tri === "Logs" || i.tri === "Planks") return 2;

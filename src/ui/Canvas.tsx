@@ -7,7 +7,7 @@ import { beginDrag, wasDrag } from "./drag";
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 
-const Slot = memo(function Slot({ uid, idx, itemIds, cap, col, row, span }: { uid: string; idx: number; itemIds: string[]; cap: number; col: number; row: number; span: number }) {
+const Slot = memo(function Slot({ uid, idx, itemIds, cap, col, row, span, turn, copy }: { uid: string; idx: number; itemIds: string[]; cap: number; col: number; row: number; span: number; turn: boolean; copy: boolean }) {
   const key = D.slotKey(uid, idx);
   const selected = useStore((s) => s.selSlots.has(key));
   const isCursor = useStore((s) => s.cursor?.unitId === uid && s.cursor.idx === idx);
@@ -64,7 +64,7 @@ const Slot = memo(function Slot({ uid, idx, itemIds, cap, col, row, span }: { ui
     e.preventDefault();
     e.stopPropagation();
     if (!has) return;
-    useStore.getState().commit((d) => D.unplace(d, new Set(itemIds)));
+    useStore.getState().commit((d) => D.unplace(d, new Set(itemIds), copy));
   };
 
   const tip = has
@@ -75,7 +75,7 @@ const Slot = memo(function Slot({ uid, idx, itemIds, cap, col, row, span }: { ui
     <div
       className={`slot${has ? " full" : ""}${items.length > 1 ? " multi" : ""}${selected ? " sel" : ""}${isCursor ? " cursor" : ""}`}
       data-slot={key}
-      style={{ gridColumn: col + 1, gridRow: `${row + 1} / span ${span}` }}
+      style={turn ? { gridColumn: `${row + 1} / span ${span}`, gridRow: col + 1 } : { gridColumn: col + 1, gridRow: `${row + 1} / span ${span}` }}
       title={tip}
       onPointerDown={onDown}
       onClick={onClick}
@@ -109,21 +109,21 @@ const UnitView = memo(function UnitView({ unit, selected, moving, resizing, onHe
     <div
       className={`unit k-${unit.kind}${selected ? " sel" : ""}${moving && !moving.valid ? " bad" : ""}${moving ? " moving" : ""}`}
       data-unit={unit.id}
-      style={{ left: unit.x * SLOT_PX + dx, top: unit.y * SLOT_PX + dy, width: unit.cols * SLOT_PX, height: unit.rows * SLOT_PX }}
+      style={{ left: unit.x * SLOT_PX + dx, top: unit.y * SLOT_PX + dy, width: D.planW(unit) * SLOT_PX, height: D.planH(unit) * SLOT_PX }}
     >
       <div className="unit-head" onPointerDown={(e) => onHeaderDown(e, unit)}>
-        <span className="badge">{UNIT_KINDS[unit.kind].label}{unit.wall ? ` wall${unit.span > 1 ? ` ↕${unit.span}` : ""}` : ""}{unit.perSlot > 1 ? ` ×${unit.perSlot}` : ""}</span>
+        <span className="badge">{UNIT_KINDS[unit.kind].label}{unit.wall ? ` wall${unit.span > 1 ? ` ↕${unit.span}` : ""}` : ""}{unit.perSlot > 1 ? ` ×${unit.perSlot}` : ""}{unit.copy ? " · copy" : ""}</span>
         <span className="uname">{unit.name}</span>
         <span className="ucount">{count}/{capacity}</span>
       </div>
-      <div className="slots" style={{ gridTemplateColumns: `repeat(${unit.cols}, ${SLOT_PX}px)`, gridAutoRows: `${SLOT_PX}px` }}>
+      <div className="slots" style={{ gridTemplateColumns: `repeat(${D.planW(unit)}, ${SLOT_PX}px)`, gridAutoRows: `${SLOT_PX}px` }}>
         {unit.slots.map((ids, i) => D.isSlotCell(unit, i) && (
-          <Slot key={i} uid={unit.id} idx={i} itemIds={ids} cap={unit.perSlot} col={i % unit.cols} row={Math.floor(i / unit.cols)} span={D.spanOf(unit)} />
+          <Slot key={i} uid={unit.id} idx={i} itemIds={ids} cap={unit.perSlot} col={i % unit.cols} row={Math.floor(i / unit.cols)} span={D.spanOf(unit)} turn={D.sideWall(unit)} copy={!!unit.copy} />
         ))}
       </div>
       {!fixed && <div className="resize" title="Drag to resize" onPointerDown={(e) => onResizeDown(e, unit)} />}
       {resizing && resizing.id === unit.id && (
-        <div className={`resize-ghost${resizing.valid ? "" : " bad"}`} style={{ width: resizing.cols * SLOT_PX, height: resizing.rows * SLOT_PX }} />
+        <div className={`resize-ghost${resizing.valid ? "" : " bad"}`} style={{ width: D.planW({ ...unit, cols: resizing.cols, rows: resizing.rows }) * SLOT_PX, height: D.planH({ ...unit, cols: resizing.cols, rows: resizing.rows }) * SLOT_PX }} />
       )}
     </div>
   );
@@ -196,7 +196,7 @@ export function Canvas() {
         const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
         const hit = new Set(base);
         for (const u of useStore.getState().doc.units) {
-          if (u.x * SLOT_PX < x1 && (u.x + u.cols) * SLOT_PX > x0 && (u.y * SLOT_PX - 22) < y1 && (u.y + u.rows) * SLOT_PX > y0) hit.add(u.id);
+          if (u.x * SLOT_PX < x1 && (u.x + D.planW(u)) * SLOT_PX > x0 && (u.y * SLOT_PX - 22) < y1 && (u.y + D.planH(u)) * SLOT_PX > y0) hit.add(u.id);
         }
         const s2 = useStore.getState();
         s2.selectUnits(hit);
@@ -274,9 +274,11 @@ export function Canvas() {
     let last: Resizing | null = null;
     const move = (ev: PointerEvent) => {
       const z = useStore.getState().view.zoom;
-      const cols = Math.max(1, Math.min(64, u.cols + Math.round((ev.clientX - sx) / (SLOT_PX * z))));
-      const rows = Math.max(1, Math.min(64, u.rows + Math.round((ev.clientY - sy) / (SLOT_PX * z))));
-      const valid = D.isFree(useStore.getState().doc, { x: u.x, y: u.y, cols, rows }, new Set([u.id]));
+      const ddx = Math.round((ev.clientX - sx) / (SLOT_PX * z)), ddy = Math.round((ev.clientY - sy) / (SLOT_PX * z));
+      const turn = D.sideWall(u); // east/west walls: the screen's vertical axis is the length (cols)
+      const cols = Math.max(1, Math.min(64, u.cols + (turn ? ddy : ddx)));
+      const rows = Math.max(1, Math.min(64, u.rows + (turn ? ddx : ddy)));
+      const valid = D.isFree(useStore.getState().doc, { x: u.x, y: u.y, cols, rows, wall: u.wall, facing: u.facing }, new Set([u.id]));
       last = { id: u.id, cols, rows, valid };
       setResizing(last);
     };
@@ -307,8 +309,8 @@ export function Canvas() {
     if (!us.length) return useStore.getState().setView({ x: 80, y: 80, zoom: 1 });
     const x0 = Math.min(...us.map((u) => u.x)) * SLOT_PX;
     const y0 = Math.min(...us.map((u) => u.y)) * SLOT_PX - 24;
-    const x1 = Math.max(...us.map((u) => u.x + u.cols)) * SLOT_PX;
-    const y1 = Math.max(...us.map((u) => u.y + u.rows)) * SLOT_PX;
+    const x1 = Math.max(...us.map((u) => u.x + D.planW(u))) * SLOT_PX;
+    const y1 = Math.max(...us.map((u) => u.y + D.planH(u))) * SLOT_PX;
     const zoom = Math.min(1.5, Math.max(MIN_ZOOM, Math.min((r.width - 80) / (x1 - x0), (r.height - 80) / (y1 - y0))));
     useStore.getState().setView({ zoom, x: (r.width - (x1 - x0) * zoom) / 2 - x0 * zoom, y: (r.height - (y1 - y0) * zoom) / 2 - y0 * zoom });
   };

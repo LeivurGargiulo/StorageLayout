@@ -36,7 +36,9 @@ export function writeCells(s: SchematicLike, name: string, description: string, 
         s.addItemFrameEntity(mc(c.itemId), c.x, c.y + 1, c.z, 1, 0, true);
       } else {
         // wall frame: a glass block behind it (where the chest would be) and the frame in front, facing outward
-        s.set_block_from_string(c.x, c.y, c.face === 3 ? c.z - 1 : c.z + 1, "minecraft:light_gray_stained_glass");
+        const f = c.face!;
+        const [gx, gz] = f === 3 ? [c.x, c.z - 1] : f === 2 ? [c.x, c.z + 1] : f === 5 ? [c.x - 1, c.z] : [c.x + 1, c.z];
+        s.set_block_from_string(gx, c.y, gz, "minecraft:light_gray_stained_glass");
         s.addItemFrameEntity(mc(c.itemId), c.x, c.y, c.z, c.face!, 0, true);
       }
     }

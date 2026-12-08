@@ -31,6 +31,8 @@ export interface Unit {
   perSlot: number;
   /** row-major, length cols*rows; each slot is a list of item ids (empty = empty slot) */
   slots: string[][];
+  /** Stock copy: items here are duplicates of items stored in another (non-copy) unit, e.g. bulk walls. Does not count as a placement. */
+  copy?: boolean;
 }
 
 export interface Doc {

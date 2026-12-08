@@ -94,3 +94,32 @@ describe("litematic via Nucleation (node)", () => {
     }
   });
 });
+
+import { overlaps, planH, planW } from "../src/model/doc";
+describe("east/west walls", () => {
+  const mkWall = (facing: "east" | "west") => {
+    let doc = addUnit(emptyDoc(), { ...makeUnit("chest", 10, 20, 3, 4), wall: true, span: 4, facing });
+    doc = placeItems(doc, ["stone", "dirt"], doc.units[0].id, 0).doc;
+    return doc;
+  };
+  it("footprint is rotated: depth = rows along x, length = cols along z", () => {
+    const u = mkWall("east").units[0];
+    expect([planW(u), planH(u)]).toEqual([4, 3]);
+    expect(overlaps(u, { x: 14, y: 20, cols: 1, rows: 1 })).toBe(false);
+    expect(overlaps(u, { x: 13, y: 22, cols: 1, rows: 1 })).toBe(true);
+  });
+  it("east wall: chests on the east edge, cols run along z, facing east", () => {
+    const cells = buildExportCells(mkWall("east"), "containers", byId);
+    expect(cells.length).toBe(8);
+    expect(new Set(cells.map((c) => c.x)).size).toBe(1);
+    expect(new Set(cells.map((c) => c.z)).size).toBe(2); // two towers, consecutive z
+    expect(cells.every((c) => c.type === "container" && c.blockState.includes("facing=east"))).toBe(true);
+    const frames = buildExportCells(mkWall("east"), "item_frames", byId);
+    expect(frames.every((f) => f.type === "item_frame" && f.face === 5)).toBe(true);
+  });
+  it("west wall sits on the near edge (smaller x than the east one)", () => {
+    const e = buildExportCells(mkWall("east"), "containers", byId), w = buildExportCells(mkWall("west"), "containers", byId);
+    expect(Math.max(...e.map((c) => c.x)) - Math.min(...e.map((c) => c.x))).toBe(0);
+    expect(w.every((c) => c.type === "container" && c.blockState.includes("facing=west"))).toBe(true);
+  });
+});

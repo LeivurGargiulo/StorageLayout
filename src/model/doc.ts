@@ -55,7 +55,7 @@ function compactSpan(u: Pick<Unit, "cols" | "wall" | "span">, slots: string[][],
 export function normalizeDoc(raw: unknown): Doc {
   const d = raw as Partial<Doc> | null;
   if (!d || !Array.isArray(d.units)) throw new Error("not a StorageLayout file");
-  const seen = new Set<string>();
+  const seen = new Set<string>(), seenCopy = new Set<string>(); // items are unique per scope: normal units / stock copies
   return {
     name: d.name ?? "Untitled Layout",
     ignored: Array.isArray(d.ignored) ? d.ignored : [],
@@ -69,7 +69,8 @@ export function normalizeDoc(raw: unknown): Doc {
       const slots = Array.from({ length: cols * rows }, (_, i) => {
         const v = (u.slots as unknown[] | undefined)?.[i];
         const list = Array.isArray(v) ? (v as string[]) : typeof v === "string" ? [v] : [];
-        return list.filter((id) => !seen.has(id) && (seen.add(id), true)).slice(0, perSlot);
+        const sc = (u as Partial<Unit>).copy ? seenCopy : seen;
+        return list.filter((id) => !sc.has(id) && (sc.add(id), true)).slice(0, perSlot);
       });
       return { ...u, cols, rows, perSlot, wall, span, facing: u.facing ?? "south", slots: compactSpan({ cols, wall, span } as Unit, slots, perSlot) };
     }),
@@ -80,6 +81,7 @@ export function normalizeDoc(raw: unknown): Doc {
 export function placementMap(doc: Doc): Map<string, Placement> {
   const m = new Map<string, Placement>();
   for (const u of doc.units) {
+    if (u.copy) continue; // stock copies are not placements
     u.slots.forEach((ids, idx) => {
       for (const id of ids) m.set(id, { unitId: u.id, idx });
     });
@@ -90,11 +92,17 @@ export function placementMap(doc: Doc): Map<string, Placement> {
 export const itemCount = (u: Unit) => u.slots.reduce((n, s) => n + s.length, 0);
 export const filledSlots = (u: Unit) => u.slots.reduce((n, s) => n + (s.length ? 1 : 0), 0);
 
-export function overlaps(a: Pick<Unit, "x" | "y" | "cols" | "rows">, b: Pick<Unit, "x" | "y" | "cols" | "rows">): boolean {
-  return a.x < b.x + b.cols && b.x < a.x + a.cols && a.y < b.y + b.rows && b.y < a.y + a.rows;
+/** Plan-view rectangle of a unit. East/west-facing walls run along the north-south axis, so their footprint is rotated (depth = rows, length = cols). */
+export type PlanBox = Pick<Unit, "x" | "y" | "cols" | "rows"> & Partial<Pick<Unit, "wall" | "facing">>;
+export const sideWall = (u: Partial<Pick<Unit, "wall" | "facing">>): boolean => !!u.wall && (u.facing === "east" || u.facing === "west");
+export const planW = (u: PlanBox): number => (sideWall(u) ? u.rows : u.cols);
+export const planH = (u: PlanBox): number => (sideWall(u) ? u.cols : u.rows);
+
+export function overlaps(a: PlanBox, b: PlanBox): boolean {
+  return a.x < b.x + planW(b) && b.x < a.x + planW(a) && a.y < b.y + planH(b) && b.y < a.y + planH(a);
 }
 
-export function isFree(doc: Doc, rect: Pick<Unit, "x" | "y" | "cols" | "rows">, ignoreIds: ReadonlySet<string> = new Set()): boolean {
+export function isFree(doc: Doc, rect: PlanBox, ignoreIds: ReadonlySet<string> = new Set()): boolean {
   return doc.units.every((u) => ignoreIds.has(u.id) || !overlaps(u, rect));
 }
 
@@ -160,7 +168,7 @@ export function canMoveUnits(doc: Doc, ids: ReadonlySet<string>, dx: number, dy:
 export function placeCopies(doc: Doc, src: readonly Unit[]): { doc: Doc; newIds: string[] } {
   if (src.length === 0) return { doc, newIds: [] };
   const minY = Math.min(...src.map((u) => u.y));
-  const maxY = Math.max(...src.map((u) => u.y + u.rows));
+  const maxY = Math.max(...src.map((u) => u.y + planH(u)));
   let dy = maxY - minY + 1;
   const copies = (d: number): Unit[] =>
     src.map((u) => ({ ...u, id: newId(), y: u.y + d, slots: emptySlots(u.cols * u.rows) }));
@@ -192,13 +200,15 @@ export function parseClip(text: string | undefined | null): Unit[] | null {
  */
 export function pasteUnits(doc: Doc, src: readonly Unit[]): { doc: Doc; newIds: string[]; kept: number; dropped: number } {
   const taken = new Set<string>([...placementMap(doc).keys(), ...doc.ignored]);
+  const takenCopy = new Set<string>(doc.units.filter((u) => u.copy).flatMap((u) => u.slots.flat()));
   let kept = 0, dropped = 0;
   const base = src.map((u) => ({
     ...u,
     id: newId(),
     slots: u.slots.map((cell) => cell.filter((id) => {
-      if (taken.has(id)) { dropped++; return false; }
-      taken.add(id); kept++; return true;
+      const t = u.copy ? takenCopy : taken;
+      if (t.has(id)) { dropped++; return false; }
+      t.add(id); kept++; return true;
     })),
   }));
   let dy = 0;
@@ -218,7 +228,7 @@ export function resizeUnit(doc: Doc, id: string, cols: number, rows: number): Do
   cols = Math.max(1, Math.min(64, Math.round(cols)));
   rows = Math.max(1, Math.min(64, Math.round(rows)));
   if (cols === u.cols && rows === u.rows) return doc;
-  if (!isFree(doc, { x: u.x, y: u.y, cols, rows }, new Set([id]))) return doc;
+  if (!isFree(doc, { x: u.x, y: u.y, cols, rows, wall: u.wall, facing: u.facing }, new Set([id]))) return doc;
   return produce(doc, (d) => {
     const t = d.units.find((x) => x.id === id)!;
     const slots = emptySlots(cols * rows);
@@ -231,7 +241,7 @@ export function resizeUnit(doc: Doc, id: string, cols: number, rows: number): Do
   });
 }
 
-/** Wall mode on/off (north/south facing only). Items in covered cells are folded into group-first cells. */
+/** Wall mode on/off (any facing; east/west walls run along the north-south axis). Items in covered cells are folded into group-first cells. */
 export function setWall(doc: Doc, id: string, wall: boolean): Doc {
   const u = doc.units.find((x) => x.id === id);
   if (!u || UNIT_KINDS[u.kind].fixed || u.wall === wall) return doc;
@@ -290,12 +300,28 @@ export function patchUnit(doc: Doc, id: string, patch: Partial<Pick<Unit, "name"
   });
 }
 
-export function unplace(doc: Doc, itemIds: ReadonlySet<string>): Doc {
+/** Removes the items from the library placement; with `copyScope` it removes only their stock copies instead. */
+export function unplace(doc: Doc, itemIds: ReadonlySet<string>, copyScope = false): Doc {
   if (itemIds.size === 0) return doc;
   return produce(doc, (d) => {
     for (const u of d.units) {
+      if (!!u.copy !== copyScope) continue;
       for (let i = 0; i < u.slots.length; i++) {
         if (u.slots[i].some((id) => itemIds.has(id))) u.slots[i] = u.slots[i].filter((id) => !itemIds.has(id));
+      }
+    }
+  });
+}
+
+/** Marks units as stock copies (or back). Turning it off drops items that are already placed in a normal unit. */
+export function setCopy(doc: Doc, ids: ReadonlySet<string>, copy: boolean): Doc {
+  const taken = new Set(placementMap(doc).keys());
+  return produce(doc, (d) => {
+    for (const u of d.units) if (ids.has(u.id)) {
+      if (copy) u.copy = true;
+      else {
+        delete u.copy;
+        u.slots = u.slots.map((s) => s.filter((id) => !taken.has(id) && (taken.add(id), true)));
       }
     }
   });
@@ -348,7 +374,8 @@ export function placeItems(
   let next: Placement | null = null;
   const out = produce(doc, (d) => {
     const strip = () => {
-      for (const u of d.units) for (let i = 0; i < u.slots.length; i++) {
+      const scope = !!d.units.find((x) => x.id === unitId)?.copy; // moving inside the same scope only: a stock copy never removes the real placement
+      for (const u of d.units) if (!!u.copy === scope) for (let i = 0; i < u.slots.length; i++) {
         if (u.slots[i].some((id) => moving.has(id))) u.slots[i] = u.slots[i].filter((id) => !moving.has(id));
       }
     };

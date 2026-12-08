@@ -64,7 +64,7 @@ function applyDrop(payload: Payload, el: Element | null) {
     return;
   }
   if (el?.closest("[data-library]")) {
-    s.commit((d) => D.unplace(d, new Set(payload.items)));
+    s.commit((d) => D.unplace(d, new Set(payload.items), !!payload.fromSlots?.some((f) => d.units.find((u) => u.id === f.unitId)?.copy)));
   }
 }
 

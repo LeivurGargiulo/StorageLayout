@@ -56,8 +56,14 @@ function UnitPanel() {
       )}
       {one && !fixed && (
         <label className="check">
-          <input type="checkbox" checked={u.wall} disabled={u.facing === "east" || u.facing === "west"} onChange={(e) => st().commit((d) => D.setWall(d, u.id, e.target.checked))} />
-          <span>Wall (front view): rows = height, 1 chest deep, row 1 on top. Needs facing north/south.</span>
+          <input type="checkbox" checked={u.wall} onChange={(e) => st().commit((d) => D.setWall(d, u.id, e.target.checked))} />
+          <span>Wall (front view): rows = height, 1 chest deep, row 1 on top. East/west walls run north-south.</span>
+        </label>
+      )}
+      {one && (
+        <label className="check">
+          <input type="checkbox" checked={!!u.copy} onChange={(e) => st().commit((d) => D.setCopy(d, new Set([u.id]), e.target.checked))} />
+          <span>Stock copy: items here may repeat items stored elsewhere (e.g. a bulk wall). Not counted as placed.</span>
         </label>
       )}
       {one && u.wall && (
