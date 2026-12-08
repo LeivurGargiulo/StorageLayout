@@ -37,7 +37,7 @@ const SHORTCUTS: [string, string][] = [
   ["Wheel", "Zoom at cursor"],
   ["Ctrl+A", "Select all units"],
   ["Ctrl+D", "Duplicate selected units (keeps arrangement, copies start empty)"],
-  ["Ctrl+C / Ctrl+V / Ctrl+X", "Copy / paste / cut units"],
+  ["Ctrl+C / Ctrl+V / Ctrl+X", "Copy / paste / cut units (works across tabs and files)"],
   ["Click slot / Ctrl+click / Shift+click", "Select / toggle / select the range from the last clicked slot"],
   ["Delete", "Unplace selected slots/items, or delete selected units"],
   ["Arrow keys (Shift = 5)", "Nudge selected units"],
@@ -93,9 +93,6 @@ export function App() {
       else if (mod && key === "y") { e.preventDefault(); st.redo(); }
       else if (mod && key === "a") { e.preventDefault(); st.selectUnits(new Set(st.doc.units.map((u) => u.id))); st.selectSlots(new Set()); }
       else if (mod && key === "d") { e.preventDefault(); st.duplicateSelected(); }
-      else if (mod && key === "c") { if (st.selUnits.size) { e.preventDefault(); st.copySelected(); } }
-      else if (mod && key === "v") { if (st.clip.length) { e.preventDefault(); st.paste(); } }
-      else if (mod && key === "x") { if (st.selUnits.size) { e.preventDefault(); st.copySelected(); st.removeSelectedUnits(); } }
       else if (mod && key === "s") { e.preventDefault(); actions.current.save(); }
       else if (mod && key === "e") { e.preventDefault(); actions.current.exp(); }
       else if (mod && key === "0") { e.preventDefault(); cv?.resetZoom(); }
@@ -121,8 +118,34 @@ export function App() {
         st.commit((d) => D.moveUnits(d, st.selUnits, dx, dy));
       }
     };
+    // copy / cut / paste go through the real clipboard events, so units travel between tabs and files
+    const typing = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.("input,textarea,select");
+    const onCopy = (e: ClipboardEvent) => {
+      if (typing(e) || window.getSelection()?.toString()) return;
+      const st = useStore.getState();
+      const text = st.copySelected();
+      if (text === null) return;
+      e.clipboardData?.setData("text/plain", text);
+      e.preventDefault();
+      if (e.type === "cut") st.removeSelectedUnits();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (typing(e)) return;
+      const units = D.parseClip(e.clipboardData?.getData("text/plain"));
+      const st = useStore.getState();
+      if (units) { e.preventDefault(); st.paste(units); }
+      else if (st.clip.length) { e.preventDefault(); st.paste(); }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("copy", onCopy);
+    window.addEventListener("cut", onCopy);
+    window.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("copy", onCopy);
+      window.removeEventListener("cut", onCopy);
+      window.removeEventListener("paste", onPaste);
+    };
   }, []);
 
   const doExport = async () => {

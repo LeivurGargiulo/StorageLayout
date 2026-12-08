@@ -23,6 +23,10 @@ export interface Unit {
   cols: number;
   rows: number;
   facing: Facing;
+  /** Wall mode (Bulk/Chest, facing north/south only): rows are vertical levels (row 0 = top), chests lie in the front plane of the unit */
+  wall: boolean;
+  /** Wall mode: chests stacked per item (a tower). The item sits in the first cell of each group of `span` rows. */
+  span: number;
   /** max items per slot (Bulk/Chest only; MIS is always 1). >1 turns a slot into an MIS-style multi-item chest */
   perSlot: number;
   /** row-major, length cols*rows; each slot is a list of item ids (empty = empty slot) */

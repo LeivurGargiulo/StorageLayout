@@ -2,7 +2,7 @@ import { produce } from "immer";
 import { familyKey, TAB_ORDER } from "../catalog";
 import type { CatalogItem, Doc } from "../types";
 import { compareTaxon, matchesTax, type TaxFilter } from "../taxonomy";
-import { orderedUnits, placementMap } from "./doc";
+import { isSlotCell, orderedUnits, placementMap } from "./doc";
 
 export type SortMode = "tree" | "catalog" | "tab" | "family" | "stack";
 
@@ -56,6 +56,7 @@ export function autoFill(doc: Doc, catalog: CatalogItem[], opts: AutoFillOptions
     for (const uid of targets) {
       const u = d.units.find((x) => x.id === uid)!;
       for (let i = 0; i < u.slots.length && n < queue.length; i++) {
+        if (!isSlotCell(u, i)) continue;
         while (u.slots[i].length < u.perSlot && n < queue.length) u.slots[i].push(queue[n++]);
       }
       if (n >= queue.length) break;

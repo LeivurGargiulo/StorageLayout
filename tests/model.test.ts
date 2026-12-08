@@ -68,3 +68,29 @@ describe("multi-item slots", () => {
     expect(d.units[0].perSlot).toBe(1);
   });
 });
+
+import { moveSlots as mvSlots } from "../src/model/doc";
+describe("move keeps shape", () => {
+  const mkDoc = () => {
+    const a = makeUnit("chest", 0, 0, 5, 3), b = makeUnit("chest", 10, 0, 6, 4);
+    a.slots = a.slots.map(() => []);
+    a.slots[0] = ["a"]; a.slots[2] = ["b"]; a.slots[5 + 1] = ["c"]; // (0,0) (0,2) (1,1)
+    return addUnit(addUnit(emptyDoc(), a), b);
+  };
+  it("lands the grabbed slot on the target and keeps offsets", () => {
+    const d = mkDoc(), [a, b] = d.units;
+    const src = [0, 2, 6].map((idx) => ({ unitId: a.id, idx }));
+    const r = mvSlots(d, src, b.id, 1 * 6 + 2, src[0]); // drop anchor (0,0) on (1,2)
+    const t = r.doc.units[1];
+    expect([t.slots[8], t.slots[10], t.slots[15]]).toEqual([["a"], ["b"], ["c"]]);
+    expect(r.doc.units[0].slots.every((s) => s.length === 0)).toBe(true);
+  });
+  it("nudges the shape back inside the unit", () => {
+    const d = mkDoc(), [a, b] = d.units;
+    const src = [0, 2, 6].map((idx) => ({ unitId: a.id, idx }));
+    const r = mvSlots(d, src, b.id, 3 * 6 + 5, src[0]); // too far right/down
+    const t = r.doc.units[1];
+    expect(t.slots.filter((s) => s.length).length).toBe(3);
+    expect(t.slots[2 * 6 + 3]).toEqual(["a"]); // anchor clamped to row 2, col 3 so the whole shape fits
+  });
+});

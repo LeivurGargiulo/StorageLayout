@@ -25,13 +25,20 @@ export function writeCells(s: SchematicLike, name: string, description: string, 
   s.set_block_from_string(0, 1, 0, "minecraft:torch");
   for (const c of cells) {
     if (c.type === "container") {
-      s.set_block_from_string(c.x, 0, c.z, c.blockState);
-      s.addBlockEntity(blockId(c.blockState), c.x, 0, c.z, {
+      const y = c.y ?? 0;
+      s.set_block_from_string(c.x, y, c.z, c.blockState);
+      s.addBlockEntity(blockId(c.blockState), c.x, y, c.z, {
         Items: c.items.map((i) => ({ id: mc(i.itemId), Count: i.count, Slot: i.slot })),
       });
     } else {
-      s.set_block_from_string(c.x, c.y, c.z, "minecraft:light_gray_stained_glass");
-      s.addItemFrameEntity(mc(c.itemId), c.x, c.y + 1, c.z, 1, 0, true);
+      if ((c.face ?? 1) === 1) {
+        s.set_block_from_string(c.x, c.y, c.z, "minecraft:light_gray_stained_glass");
+        s.addItemFrameEntity(mc(c.itemId), c.x, c.y + 1, c.z, 1, 0, true);
+      } else {
+        // wall frame: a glass block behind it (where the chest would be) and the frame in front, facing outward
+        s.set_block_from_string(c.x, c.y, c.face === 3 ? c.z - 1 : c.z + 1, "minecraft:light_gray_stained_glass");
+        s.addItemFrameEntity(mc(c.itemId), c.x, c.y, c.z, c.face!, 0, true);
+      }
     }
   }
   return s.to_litematic();

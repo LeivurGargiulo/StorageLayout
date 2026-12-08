@@ -17,7 +17,39 @@ export interface Placement {
   idx: number;
 }
 
+/** Rows per item group: >1 only in wall mode. */
+export const spanOf = (u: Pick<Unit, "wall" | "span">) => (u.wall && u.span > 1 ? u.span : 1);
+
+/** Is this cell the first (clickable) cell of its group? Covered cells of a tower are not slots. */
+export const isSlotCell = (u: Pick<Unit, "wall" | "span" | "cols">, idx: number) => {
+  const sp = spanOf(u);
+  return sp === 1 || Math.floor(idx / u.cols) % sp === 0;
+};
+
+/** Map any cell index to the first cell of its group. */
+export const slotTarget = (u: Pick<Unit, "wall" | "span" | "cols">, idx: number) => {
+  const sp = spanOf(u);
+  if (sp === 1) return idx;
+  const r = Math.floor(idx / u.cols);
+  return Math.floor(r / sp) * sp * u.cols + (idx % u.cols);
+};
+
+/** Number of real slots (towers count once). */
+export const slotCount = (u: Unit) => u.slots.reduce((n, _, i) => n + (isSlotCell(u, i) ? 1 : 0), 0);
+
 export const emptySlots = (n: number): string[][] => Array.from({ length: n }, () => []);
+
+/** Moves items that sit in covered cells of a tower to the group's first cell (extra items beyond capacity are dropped). */
+function compactSpan(u: Pick<Unit, "cols" | "wall" | "span">, slots: string[][], perSlot: number): string[][] {
+  if (spanOf(u) === 1) return slots;
+  const out = slots.map((s, i) => (isSlotCell(u, i) ? [...s] : []));
+  slots.forEach((s, i) => {
+    if (isSlotCell(u, i)) return;
+    const t = slotTarget(u, i);
+    for (const id of s) if (out[t].length < perSlot) out[t].push(id);
+  });
+  return out;
+}
 
 /** Accepts older saves (slots as string|null, no perSlot) and fills defaults. */
 export function normalizeDoc(raw: unknown): Doc {
@@ -30,13 +62,16 @@ export function normalizeDoc(raw: unknown): Doc {
     units: d.units.map((u) => {
       const cols = Math.max(1, u.cols | 0);
       const rows = Math.max(1, u.rows | 0);
-      const perSlot = UNIT_KINDS[u.kind]?.fixed ? 1 : Math.min(MAX_PER_SLOT, Math.max(1, (u as Partial<Unit>).perSlot ?? 1));
+      const fixed = !!UNIT_KINDS[u.kind]?.fixed;
+      const perSlot = fixed ? 1 : Math.min(MAX_PER_SLOT, Math.max(1, (u as Partial<Unit>).perSlot ?? 1));
+      const wall = !fixed && !!(u as Partial<Unit>).wall;
+      const span = wall ? Math.min(rows, Math.max(1, (u as Partial<Unit>).span ?? 1)) : 1;
       const slots = Array.from({ length: cols * rows }, (_, i) => {
         const v = (u.slots as unknown[] | undefined)?.[i];
         const list = Array.isArray(v) ? (v as string[]) : typeof v === "string" ? [v] : [];
         return list.filter((id) => !seen.has(id) && (seen.add(id), true)).slice(0, perSlot);
       });
-      return { ...u, cols, rows, perSlot, facing: u.facing ?? "south", slots };
+      return { ...u, cols, rows, perSlot, wall, span, facing: u.facing ?? "south", slots: compactSpan({ cols, wall, span } as Unit, slots, perSlot) };
     }),
   };
 }
@@ -81,7 +116,7 @@ export function makeUnit(kind: UnitKind, x: number, y: number, cols?: number, ro
   const fixed = UNIT_KINDS[kind].fixed;
   const c = fixed?.cols ?? cols ?? 8;
   const r = fixed?.rows ?? rows ?? 4;
-  return { id: newId(), kind, name: UNIT_KINDS[kind].label, x, y, cols: c, rows: r, facing: "south", perSlot: 1, slots: emptySlots(c * r) };
+  return { id: newId(), kind, name: UNIT_KINDS[kind].label, x, y, cols: c, rows: r, facing: "south", wall: false, span: 1, perSlot: 1, slots: emptySlots(c * r) };
 }
 
 export function addUnit(doc: Doc, unit: Unit): Doc {
@@ -137,6 +172,42 @@ export function placeCopies(doc: Doc, src: readonly Unit[]): { doc: Doc; newIds:
   return { doc: produce(doc, (d) => void d.units.push(...group)), newIds: group.map((c) => c.id) };
 }
 
+/** System-clipboard payload for units (so a selection can travel to another tab or file). */
+export const CLIP_FORMAT = "storagelayout/units@1";
+export const serializeUnits = (units: readonly Unit[]): string => JSON.stringify({ format: CLIP_FORMAT, units });
+export function parseClip(text: string | undefined | null): Unit[] | null {
+  if (!text || text.length > 20_000_000 || !text.includes(CLIP_FORMAT)) return null;
+  try {
+    const raw = JSON.parse(text) as { format?: string; units?: unknown };
+    if (raw.format !== CLIP_FORMAT || !Array.isArray(raw.units) || !raw.units.length) return null;
+    return normalizeDoc({ units: raw.units }).units;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Paste units that may come from another document: keeps position when free (else shifts down),
+ * keeps items that are still unplaced here, drops the ones already placed or ignored (items are unique).
+ */
+export function pasteUnits(doc: Doc, src: readonly Unit[]): { doc: Doc; newIds: string[]; kept: number; dropped: number } {
+  const taken = new Set<string>([...placementMap(doc).keys(), ...doc.ignored]);
+  let kept = 0, dropped = 0;
+  const base = src.map((u) => ({
+    ...u,
+    id: newId(),
+    slots: u.slots.map((cell) => cell.filter((id) => {
+      if (taken.has(id)) { dropped++; return false; }
+      taken.add(id); kept++; return true;
+    })),
+  }));
+  let dy = 0;
+  const at = (d: number): Unit[] => base.map((u) => ({ ...u, y: u.y + d }));
+  let group = at(0);
+  while (group.some((c) => doc.units.some((o) => overlaps(c, o))) && dy < 2000) group = at(++dy);
+  return { doc: produce(doc, (d) => void d.units.push(...group)), newIds: group.map((c) => c.id), kept, dropped };
+}
+
 export function duplicateUnits(doc: Doc, ids: ReadonlySet<string>): { doc: Doc; newIds: string[] } {
   return placeCopies(doc, doc.units.filter((u) => ids.has(u.id)));
 }
@@ -155,7 +226,33 @@ export function resizeUnit(doc: Doc, id: string, cols: number, rows: number): Do
       for (let c = 0; c < Math.min(cols, t.cols); c++) slots[r * cols + c] = t.slots[r * t.cols + c];
     t.cols = cols;
     t.rows = rows;
-    t.slots = slots;
+    t.span = Math.min(t.span, rows);
+    t.slots = compactSpan(t, slots, t.perSlot);
+  });
+}
+
+/** Wall mode on/off (north/south facing only). Items in covered cells are folded into group-first cells. */
+export function setWall(doc: Doc, id: string, wall: boolean): Doc {
+  const u = doc.units.find((x) => x.id === id);
+  if (!u || UNIT_KINDS[u.kind].fixed || u.wall === wall) return doc;
+  return produce(doc, (d) => {
+    const t = d.units.find((x) => x.id === id)!;
+    t.wall = wall;
+    if (!wall) t.span = 1;
+    t.slots = compactSpan(t, t.slots, t.perSlot);
+  });
+}
+
+/** Chests per item (tower height) in wall mode. */
+export function setSpan(doc: Doc, id: string, n: number): Doc {
+  const u = doc.units.find((x) => x.id === id);
+  if (!u || !u.wall) return doc;
+  n = Math.max(1, Math.min(u.rows, Math.round(n)));
+  if (n === u.span) return doc;
+  return produce(doc, (d) => {
+    const t = d.units.find((x) => x.id === id)!;
+    t.span = n;
+    t.slots = compactSpan(t, t.slots, t.perSlot);
   });
 }
 
@@ -246,6 +343,7 @@ export function placeItems(
 ): { doc: Doc; next: Placement | null } {
   const target = doc.units.find((u) => u.id === unitId);
   if (!target || itemIds.length === 0) return { doc, next: null };
+  idx = slotTarget(target, idx);
   const moving = new Set(itemIds);
   let next: Placement | null = null;
   const out = produce(doc, (d) => {
@@ -276,7 +374,7 @@ export function placeItems(
     strip();
     let cursor = idx;
     for (const id of itemIds) {
-      while (cursor < t.slots.length && t.slots[cursor].length >= cap) cursor++;
+      while (cursor < t.slots.length && (t.slots[cursor].length >= cap || !isSlotCell(t, cursor))) cursor++;
       if (cursor >= t.slots.length) break;
       t.slots[cursor].push(id);
     }
@@ -285,10 +383,53 @@ export function placeItems(
   return { doc: out, next };
 }
 
+/**
+ * Moves a multi-slot selection keeping its shape: the grabbed slot (`anchor`, default top-left of the selection)
+ * lands on (unitId, idx) and every other slot keeps its row/column offset from it. The shape is nudged inside the
+ * target unit if it would stick out. Returns null (caller falls back to sequential placement) when the sources span
+ * several units, spans differ, the shape is larger than the target, or it would land on slots that hold other items.
+ */
+function shapeMove(doc: Doc, sources: readonly Placement[], unitId: string, idx: number, anchor?: Placement): { doc: Doc; next: Placement | null } | null {
+  const su = doc.units.find((u) => u.id === sources[0].unitId);
+  const tu = doc.units.find((u) => u.id === unitId);
+  if (!su || !tu || !sources.every((s) => s.unitId === su.id)) return null;
+  const sp = spanOf(su);
+  if (sp !== spanOf(tu)) return null;
+  const rc = (u: Unit, i: number) => ({ r: Math.floor(Math.floor(i / u.cols) / sp), c: i % u.cols });
+  const cells = sources.filter((s) => su.slots[s.idx]?.length).map((s) => ({ idx: s.idx, ...rc(su, s.idx) }));
+  if (cells.length < 2) return null;
+  const topLeft = cells.reduce((m, c) => (c.r < m.r || (c.r === m.r && c.c < m.c) ? c : m));
+  const a = anchor && anchor.unitId === su.id && cells.some((c) => c.idx === anchor.idx) ? rc(su, anchor.idx) : topLeft;
+  const rel = cells.map((c) => ({ ...c, dr: c.r - a.r, dc: c.c - a.c }));
+  const slotRows = Math.ceil(tu.rows / sp);
+  const lo = (k: "dr" | "dc") => Math.min(...rel.map((x) => x[k])), hi = (k: "dr" | "dc") => Math.max(...rel.map((x) => x[k]));
+  if (hi("dr") - lo("dr") >= slotRows || hi("dc") - lo("dc") >= tu.cols) return null;
+  const t = rc(tu, idx);
+  const r0 = Math.min(Math.max(t.r, -lo("dr")), slotRows - 1 - hi("dr"));
+  const c0 = Math.min(Math.max(t.c, -lo("dc")), tu.cols - 1 - hi("dc"));
+  const dest = rel.map((x) => ({ from: x.idx, to: (r0 + x.dr) * sp * tu.cols + (c0 + x.dc) }));
+  const moving = new Set(su.id === tu.id ? cells.map((c) => c.idx) : []);
+  if (dest.some((d) => tu.slots[d.to].length > 0 && !moving.has(d.to))) return null;
+  const out = produce(doc, (d) => {
+    const S = d.units.find((u) => u.id === su.id)!, T = d.units.find((u) => u.id === tu.id)!;
+    const content = dest.map((x) => [...S.slots[x.from]]);
+    for (const x of dest) S.slots[x.from] = [];
+    dest.forEach((x, k) => { T.slots[x.to] = content[k]; });
+  });
+  const aTo = dest[rel.findIndex((x) => x.dr === 0 && x.dc === 0)]?.to ?? idx;
+  return { doc: out, next: { unitId, idx: aTo } };
+}
+
 /** Move the contents of the given slots so that they land at (unitId, idx). A single slot merges into / swaps with the target as a group. */
-export function moveSlots(doc: Doc, sources: readonly Placement[], unitId: string, idx: number): { doc: Doc; next: Placement | null } {
+export function moveSlots(doc: Doc, sources: readonly Placement[], unitId: string, idx: number, anchor?: Placement): { doc: Doc; next: Placement | null } {
   const ids = itemsInSlots(doc, sources);
   if (ids.length === 0) return { doc, next: null };
+  const tu0 = doc.units.find((u) => u.id === unitId);
+  if (tu0) idx = slotTarget(tu0, idx);
+  if (sources.length > 1) {
+    const shaped = shapeMove(doc, sources, unitId, idx, anchor);
+    if (shaped) return shaped;
+  }
   if (sources.length === 1) {
     const src = sources[0];
     if (src.unitId === unitId && src.idx === idx) return { doc, next: { unitId, idx } };
@@ -330,7 +471,7 @@ export function nextEmptySlot(doc: Doc, from: Placement | null): Placement | nul
   if (ui < 0) ui = 0;
   for (let k = ui; k < order.length; k++) {
     const u = order[k];
-    for (let i = k === ui ? start : 0; i < u.slots.length; i++) if (u.slots[i].length === 0) return { unitId: u.id, idx: i };
+    for (let i = k === ui ? start : 0; i < u.slots.length; i++) if (u.slots[i].length === 0 && isSlotCell(u, i)) return { unitId: u.id, idx: i };
   }
   return null;
 }

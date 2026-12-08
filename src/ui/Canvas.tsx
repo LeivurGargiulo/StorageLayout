@@ -7,7 +7,7 @@ import { beginDrag, wasDrag } from "./drag";
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 
-const Slot = memo(function Slot({ uid, idx, itemIds, cap }: { uid: string; idx: number; itemIds: string[]; cap: number }) {
+const Slot = memo(function Slot({ uid, idx, itemIds, cap, col, row, span }: { uid: string; idx: number; itemIds: string[]; cap: number; col: number; row: number; span: number }) {
   const key = D.slotKey(uid, idx);
   const selected = useStore((s) => s.selSlots.has(key));
   const isCursor = useStore((s) => s.cursor?.unitId === uid && s.cursor.idx === idx);
@@ -26,7 +26,7 @@ const Slot = memo(function Slot({ uid, idx, itemIds, cap }: { uid: string; idx: 
         st.selectSlots(keys);
       }
       const from = [...keys].map(D.parseSlotKey);
-      return { items: D.itemsInSlots(st.doc, from), fromSlots: from };
+      return { items: D.itemsInSlots(st.doc, from), fromSlots: from, anchor: D.parseSlotKey(key) };
     });
   };
 
@@ -75,6 +75,7 @@ const Slot = memo(function Slot({ uid, idx, itemIds, cap }: { uid: string; idx: 
     <div
       className={`slot${has ? " full" : ""}${items.length > 1 ? " multi" : ""}${selected ? " sel" : ""}${isCursor ? " cursor" : ""}`}
       data-slot={key}
+      style={{ gridColumn: col + 1, gridRow: `${row + 1} / span ${span}` }}
       title={tip}
       onPointerDown={onDown}
       onClick={onClick}
@@ -100,6 +101,7 @@ const UnitView = memo(function UnitView({ unit, selected, moving, resizing, onHe
   onResizeDown: (e: React.PointerEvent, u: Unit) => void;
 }) {
   const count = D.itemCount(unit);
+  const capacity = D.slotCount(unit) * unit.perSlot;
   const dx = moving ? moving.dx * SLOT_PX : 0;
   const dy = moving ? moving.dy * SLOT_PX : 0;
   const fixed = !!UNIT_KINDS[unit.kind].fixed;
@@ -110,12 +112,14 @@ const UnitView = memo(function UnitView({ unit, selected, moving, resizing, onHe
       style={{ left: unit.x * SLOT_PX + dx, top: unit.y * SLOT_PX + dy, width: unit.cols * SLOT_PX, height: unit.rows * SLOT_PX }}
     >
       <div className="unit-head" onPointerDown={(e) => onHeaderDown(e, unit)}>
-        <span className="badge">{UNIT_KINDS[unit.kind].label}{unit.perSlot > 1 ? ` ×${unit.perSlot}` : ""}</span>
+        <span className="badge">{UNIT_KINDS[unit.kind].label}{unit.wall ? ` wall${unit.span > 1 ? ` ↕${unit.span}` : ""}` : ""}{unit.perSlot > 1 ? ` ×${unit.perSlot}` : ""}</span>
         <span className="uname">{unit.name}</span>
-        <span className="ucount">{count}/{unit.slots.length * unit.perSlot}</span>
+        <span className="ucount">{count}/{capacity}</span>
       </div>
       <div className="slots" style={{ gridTemplateColumns: `repeat(${unit.cols}, ${SLOT_PX}px)`, gridAutoRows: `${SLOT_PX}px` }}>
-        {unit.slots.map((ids, i) => <Slot key={i} uid={unit.id} idx={i} itemIds={ids} cap={unit.perSlot} />)}
+        {unit.slots.map((ids, i) => D.isSlotCell(unit, i) && (
+          <Slot key={i} uid={unit.id} idx={i} itemIds={ids} cap={unit.perSlot} col={i % unit.cols} row={Math.floor(i / unit.cols)} span={D.spanOf(unit)} />
+        ))}
       </div>
       {!fixed && <div className="resize" title="Drag to resize" onPointerDown={(e) => onResizeDown(e, unit)} />}
       {resizing && resizing.id === unit.id && (

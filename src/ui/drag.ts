@@ -5,6 +5,8 @@ export interface Payload {
   items: string[];
   /** set when dragging placed slots (so the move frees the source) */
   fromSlots?: D.Placement[];
+  /** the slot under the pointer when the drag started: it lands on the drop target, the rest keep their offsets */
+  anchor?: D.Placement;
 }
 
 let justDragged = false;
@@ -49,7 +51,7 @@ function applyDrop(payload: Payload, el: Element | null) {
     s.commit((d) => {
       const un = D.setIgnored(d, new Set(payload.items), false);
       const res = payload.fromSlots
-        ? D.moveSlots(un, payload.fromSlots, t.unitId, t.idx)
+        ? D.moveSlots(un, payload.fromSlots, t.unitId, t.idx, payload.anchor)
         : D.placeItems(un, payload.items, t.unitId, t.idx);
       nextPos = res.next;
       return res.doc;

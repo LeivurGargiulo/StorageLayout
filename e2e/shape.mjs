@@ -1,0 +1,36 @@
+// select 3 slots in an L/diagonal shape and drag them to another unit: shape must be kept
+import { chromium } from "playwright";
+const items = ["stone", "dirt", "sand"];
+const mk = (id, x, n) => ({ id, kind: "chest", name: id, x, y: 0, cols: 5, rows: 4, facing: "south", wall: false, span: 1, perSlot: 1, slots: Array.from({ length: 20 }, (_, i) => (id === "A" && [0, 2, 6].includes(i) ? [items[[0, 2, 6].indexOf(i)]] : [])) });
+const doc = JSON.stringify({ name: "t", ignored: [], units: [mk("A", 0), mk("B", 12)] });
+const b = await chromium.launch();
+const p = await (await b.newContext({ viewport: { width: 1500, height: 900 } })).newPage();
+const errors = [];
+p.on("pageerror", (e) => errors.push(e.message));
+await p.addInitScript((d) => localStorage.setItem("storagelayout.doc.v1", d), doc);
+await p.goto(process.argv[2] ?? "http://127.0.0.1:5199/");
+await p.waitForSelector(".unit");
+await p.getByRole("button", { name: "Fit" }).click();
+const slot = (u, i) => p.locator(`[data-slot="${u}:${i}"], [data-slot$=":${i}"][data-slot^="${u}"]`).first();
+const keyOf = async (n) => (await p.locator("[data-slot]").nth(n).getAttribute("data-slot"));
+console.log("slot key sample:", await keyOf(0));
+const aSlots = p.locator('[data-unit="A"] [data-slot], [data-unit] [data-slot]');
+const unitA = p.locator(".unit").first(), unitB = p.locator(".unit").nth(1);
+const sA = (i) => unitA.locator("[data-slot]").nth(i), sB = (i) => unitB.locator("[data-slot]").nth(i);
+await sA(0).click();
+await sA(2).click({ modifiers: ["Control"] });
+await sA(6).click({ modifiers: ["Control"] });
+console.log("before:", await p.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem("storagelayout.doc.v1")).units.map(u=>u.slots.filter(x=>x.length).length))), await p.locator(".slot.sel, [data-slot].sel").count());
+const from = await sA(6).boundingBox(), to = await sB(13).boundingBox(); // grab slot (1,1) and drop on B (2,3)
+await p.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+await p.mouse.down();
+await p.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+await p.mouse.up();
+await p.waitForTimeout(200);
+const state = await p.evaluate(() => JSON.parse(localStorage.getItem("storagelayout.doc.v1")));
+await p.waitForTimeout(500);
+const st2 = await p.evaluate(() => JSON.parse(localStorage.getItem("storagelayout.doc.v1")));
+const filled = (u) => st2.units.find((x) => x.id === u).slots.map((s, i) => (s.length ? `${i}:${s[0]}` : null)).filter(Boolean);
+console.log("A:", filled("A"), "B:", filled("B"), "(expected B: 12:stone 14:dirt 18:sand... see shape)");
+console.log("errors:", errors);
+await b.close();

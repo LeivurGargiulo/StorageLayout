@@ -48,8 +48,9 @@ interface State {
   placeAtCursor(ids: string[]): void;
   autoFill(o: AutoFillOptions): void;
   duplicateSelected(): void;
-  copySelected(): void;
-  paste(): void;
+  /** Copies the selected units; returns the clipboard text to put on the system clipboard (or null). */
+  copySelected(): string | null;
+  paste(units?: Unit[]): void;
 }
 
 function loadSaved(): Doc {
@@ -152,16 +153,19 @@ export const useStore = create<State>((set, get) => {
     },
     copySelected: () => {
       const { selUnits, doc } = get();
-      if (!selUnits.size) return;
-      set({ clip: doc.units.filter((u) => selUnits.has(u.id)) });
-      get().say(`Copied ${selUnits.size} unit${selUnits.size > 1 ? "s" : ""}`);
+      if (!selUnits.size) return null;
+      const units = doc.units.filter((u) => selUnits.has(u.id));
+      set({ clip: units });
+      get().say(`Copied ${units.length} unit${units.length > 1 ? "s" : ""} (also on the system clipboard: paste in another tab)`);
+      return D.serializeUnits(units);
     },
-    paste: () => {
-      const { clip, doc } = get();
-      if (!clip.length) return get().say("Nothing copied yet (Ctrl+C on selected units)");
-      const r = D.placeCopies(doc, clip);
+    paste: (units) => {
+      const src = units ?? get().clip;
+      if (!src.length) return get().say("Nothing copied yet (Ctrl+C on selected units)");
+      const r = D.pasteUnits(get().doc, src);
       get().commit(() => r.doc);
       set({ selUnits: new Set(r.newIds), selSlots: new Set() });
+      get().say(`Pasted ${src.length} unit${src.length > 1 ? "s" : ""} with ${r.kept} items` + (r.dropped ? ` (${r.dropped} skipped: already placed here)` : ""));
     },
     autoFill: (o) => {
       const { doc, catalog } = get();

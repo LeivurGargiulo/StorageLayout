@@ -85,3 +85,5 @@ kbd { background: var(--card); border: 1px solid var(--line); border-radius: 4px
 .slotitem { display: flex; gap: 6px; align-items: center; background: #1b1e25; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; cursor: grab; }
 .slotitem img { width: 26px; image-rendering: pixelated; } .slotitem button { padding: 0 6px; }
 .srclink { color: var(--muted); text-decoration: none; font-size: 12px; padding: 0 6px; } .srclink:hover { color: var(--text); text-decoration: underline; }
+label.check { flex-direction: row; align-items: flex-start; gap: 6px; } label.check input { width: auto; margin-top: 2px; }
+.slot[style*="span"] { align-self: stretch; }

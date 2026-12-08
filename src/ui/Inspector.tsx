@@ -55,6 +55,18 @@ function UnitPanel() {
         </div>
       )}
       {one && !fixed && (
+        <label className="check">
+          <input type="checkbox" checked={u.wall} disabled={u.facing === "east" || u.facing === "west"} onChange={(e) => st().commit((d) => D.setWall(d, u.id, e.target.checked))} />
+          <span>Wall (front view): rows = height, 1 chest deep, row 1 on top. Needs facing north/south.</span>
+        </label>
+      )}
+      {one && u.wall && (
+        <label>Chests per item (tower height)
+          <input type="number" min={1} max={u.rows} value={u.span} onChange={(e) => { const n = Number(e.target.value); if (n >= 1) st().commit((d) => D.setSpan(d, u.id, n)); }} />
+          <span className="muted">4 = each item fills a column of 4 stacked chests (rows 1-4); the item goes in the first cell of the column.</span>
+        </label>
+      )}
+      {one && !fixed && (
         <label>Items per slot
           <input type="number" min={1} max={MAX_PER_SLOT} value={u.perSlot} onChange={(e) => { const n = Number(e.target.value); if (n >= 1) st().commit((d) => D.setPerSlot(d, u.id, n)); }} />
           <span className="muted">1 = one full chest per item. More than 1 = MIS-style chests holding several item types (exported one per container slot). Slots with a single item stay full chests.</span>

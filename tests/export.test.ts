@@ -49,6 +49,28 @@ describe("export cells", () => {
   });
 });
 
+describe("wall mode", () => {
+  it("tower fills `span` stacked chests per item; row 0 is the top", () => {
+    let doc = addUnit(emptyDoc(), { ...makeUnit("chest", 0, 0, 3, 4), wall: true, span: 4, facing: "south" });
+    doc = placeItems(doc, ["stone", "dirt"], doc.units[0].id, 0).doc;
+    const cells = buildExportCells(doc, "containers", byId);
+    expect(cells.length).toBe(8);
+    const ys = cells.filter((c) => c.type === "container" && c.x === cells[0].x).map((c) => c.type === "container" && c.y);
+    expect(ys.sort()).toEqual([0, 1, 2, 3]);
+    expect(new Set(cells.map((c) => c.z)).size).toBe(1);
+    const frames = buildExportCells(doc, "item_frames", byId);
+    expect(frames.length).toBe(2); // one frame per tower, on the top chest
+    expect(frames.every((f) => f.type === "item_frame" && f.face === 3 && f.y === 3)).toBe(true);
+  });
+  it("span groups: drops map to the group's first cell; covered cells are never filled", () => {
+    let doc = addUnit(emptyDoc(), { ...makeUnit("chest", 0, 0, 2, 4), wall: true, span: 2 });
+    const id = doc.units[0].id;
+    doc = placeItems(doc, ["a", "b", "c", "d", "e"], id, 3).doc; // idx 3 = row 1 col 1 -> group start idx 1
+    const placed = doc.units[0].slots.map((s, i) => (s.length ? i : -1)).filter((i) => i >= 0);
+    expect(placed).toEqual([1, 4, 5]); // only 4 real slots exist (0,1,4,5); the rest overflow back to the library
+  });
+});
+
 describe("litematic via Nucleation (node)", () => {
   it("writes a gzip'd litematic with expected blocks", async () => {
     const m = (await import("../public/nucleation/pkg/nucleation.js")) as unknown as {
@@ -57,6 +79,8 @@ describe("litematic via Nucleation (node)", () => {
     };
     await m.default();
     for (const mode of ["containers", "item_frames"] as const) {
+      // wall tower in the same file as the sample
+
       const cells = buildExportCells(sampleDoc(), mode, byId);
       const bytes = writeCells(new m.SchematicWrapper(), "test", "d", cells);
       expect(bytes.length).toBeGreaterThan(100);
