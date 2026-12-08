@@ -8,6 +8,7 @@ import { Inspector } from "./Inspector";
 import { Tooltip } from "./Tooltip";
 import { EXPORT_MODES, buildExportCells, type ExportMode } from "../export/cells";
 import { exportLitematic } from "../export/litematic";
+import { renderLayoutPng } from "../export/image";
 import type { Doc } from "../types";
 
 function download(name: string, data: BlobPart, type: string) {
@@ -164,6 +165,20 @@ export function App() {
     }
   };
 
+  const doImage = async () => {
+    const st = useStore.getState();
+    setBusy(true);
+    try {
+      const r = await renderLayoutPng(st.doc, st.itemById);
+      download(`${safe(st.doc.name)}.png`, r.blob, "image/png");
+      st.say(`Image saved (${r.width}×${r.height}px)`);
+    } catch (e) {
+      st.say(`Image export failed: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   actions.current = {
     save: () => download(`${safe(doc.name)}.storagelayout.json`, JSON.stringify(doc, null, 1), "application/json"),
     exp: () => { if (!busy) void doExport(); },
@@ -194,6 +209,7 @@ export function App() {
         <button onClick={() => fileRef.current?.click()}>Open</button>
         <button onClick={() => download(`${safe(doc.name)}.storagelayout.json`, JSON.stringify(doc, null, 1), "application/json")}>Save</button>
         <button onClick={() => download(`${safe(doc.name)}.csv`, toCsv(doc, new Map(useStore.getState().catalog.map((i) => [i.id, i.name]))), "text/csv")}>CSV</button>
+        <button onClick={doImage} disabled={busy} title="Export the plan as a PNG image">PNG</button>
         <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => open(e.target.files?.[0])} />
         <span className="grow" />
         <select value={mode} onChange={(e) => setMode(e.target.value as ExportMode)} title={EXPORT_MODES.find((m) => m.mode === mode)?.description}>

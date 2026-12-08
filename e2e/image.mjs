@@ -1,0 +1,18 @@
+import { chromium } from "playwright";
+import { readFileSync } from "node:fs";
+const doc = readFileSync(process.argv[2], "utf8");
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1700, height: 1000 }, acceptDownloads: true });
+const p = await ctx.newPage();
+const errors = [];
+p.on("pageerror", (e) => errors.push(e.message));
+p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+await p.addInitScript((d) => localStorage.setItem("storagelayout.doc.v1", d), doc);
+await p.goto("http://127.0.0.1:5199/");
+await p.waitForSelector(".unit");
+const [dl] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "PNG", exact: true }).click()]);
+console.log("file:", dl.suggestedFilename());
+await dl.saveAs("/tmp/layout.png");
+console.log("toast:", await p.locator(".toast").textContent());
+console.log("errors:", errors);
+await b.close();
