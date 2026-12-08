@@ -215,7 +215,7 @@ export function App() {
         <select value={mode} onChange={(e) => setMode(e.target.value as ExportMode)} title={EXPORT_MODES.find((m) => m.mode === mode)?.description}>
           {EXPORT_MODES.map((m) => <option key={m.mode} value={m.mode}>{m.label}</option>)}
         </select>
-        <a className="srclink" href="https://github.com/LeivurGargiulo/StorageLayout" target="_blank" rel="noopener noreferrer" title="Open source (MIT; the bundled Nucleation exporter is AGPL-3.0). Click for the source code.">Source</a>
+        <a className="srclink" href="https://github.com/lumenmcsmp/StorageLayout" target="_blank" rel="noopener noreferrer" title="Open source (MIT; the bundled Nucleation exporter is AGPL-3.0). Click for the source code.">Source</a>
         <button className="primary" onClick={doExport} disabled={busy}>{busy ? "Exporting…" : "Export .litematic"}</button>
       </header>
       <main className="main">
